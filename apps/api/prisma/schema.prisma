@@ -1,0 +1,1296 @@
+// FORMA AI Sales — database schema.
+//
+// Conventions
+//  - Tables are snake_case plurals (@@map), columns snake_case (@map), TS fields camelCase.
+//  - Every tenant-owned table has `tenant_id`. Its database default is app_current_tenant(), so an insert made
+//    inside a tenant-scoped transaction is stamped with the right tenant automatically, and row level security
+//    (see migration `security`) rejects anything else.
+//  - Money is NUMERIC(12,2). Timestamps are TIMESTAMPTZ.
+//  - Append-only tables (audit_logs, inventory_movements, order_status_history, ai_usage_logs) have no
+//    UPDATE/DELETE grant for the application role.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/* ───────────────────────────────── enums ───────────────────────────────── */
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum Channel {
+  WHATSAPP
+  SIMULATED
+}
+
+enum ConversationMode {
+  AI_ACTIVE
+  HANDOVER_PENDING
+  HUMAN_ACTIVE
+  AI_PAUSED
+}
+
+enum ConversationStatus {
+  OPEN
+  RESOLVED
+  ARCHIVED
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageSender {
+  CUSTOMER
+  AI
+  HUMAN
+  SYSTEM
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  AUDIO
+  DOCUMENT
+  TEMPLATE
+}
+
+enum MessageStatus {
+  RECEIVED
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+enum MovementType {
+  INITIAL
+  RECEIVE
+  ADJUSTMENT
+  RESERVE
+  RELEASE
+  SALE
+  RETURN_RESTOCK
+  WRITE_OFF
+}
+
+enum ReservationStatus {
+  ACTIVE
+  RELEASED
+  CONSUMED
+  EXPIRED
+}
+
+enum OrderStatus {
+  DRAFT
+  CONFIRMED
+  PENDING_PACKING
+  PACKED
+  DISPATCHED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  COMPLETED
+  CANCELLED
+  DELIVERY_DELAYED
+  DELIVERY_FAILED
+  RETURN_REQUESTED
+  RETURN_IN_TRANSIT
+  RETURN_RECEIVED
+  RETURN_INSPECTION
+  RETURN_COMPLETED
+  EXCHANGE_REQUESTED
+  EXCHANGE_DISPATCHED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum ChangeSource {
+  HUMAN
+  AI
+  SYSTEM
+  COURIER
+}
+
+enum DeliveryMethod {
+  COURIER
+  PICKUP
+}
+
+enum PaymentMethod {
+  COD
+  BANK_TRANSFER
+  ONLINE
+}
+
+enum PaymentStatus {
+  PENDING
+  COLLECTED
+  SETTLED
+  FAILED
+  CANCELLED
+}
+
+enum ShipmentStatus {
+  PENDING
+  DISPATCHED
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RETURNED
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  IN_TRANSIT
+  RECEIVED
+  INSPECTING
+  COMPLETED
+}
+
+enum ExchangeStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  DISPATCHED
+  COMPLETED
+}
+
+enum RefundStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum HandoverStatus {
+  PENDING
+  ACCEPTED
+  RESOLVED
+  CANCELLED
+}
+
+enum NoteKind {
+  NOTE
+  CALL_OUTCOME
+  DECISION
+}
+
+enum AiProviderKey {
+  MOCK
+  GEMINI
+  OPENAI
+  META_MUSE
+  CUSTOM
+}
+
+/// Each module can be pointed at its own AI connection (its own key and model).
+enum AiModule {
+  SALES_AGENT
+  SUMMARIZATION
+  TRAINING_STUDIO
+  TRANSCRIPTION
+  IMAGE_UNDERSTANDING
+  ANALYSIS
+}
+
+enum TrainingStatus {
+  DRAFT
+  APPROVED
+  REJECTED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum TrainingRuleKind {
+  STYLE
+  BUSINESS_RULE
+  PERSONALITY
+  GUARDRAIL
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  CANCELLED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
+enum ActorType {
+  USER
+  SYSTEM
+  AI
+  WEBHOOK
+}
+
+/* ───────────────────────── tenants, identity, access ───────────────────────── */
+
+model Tenant {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  name          String
+  slug          String       @unique
+  status        TenantStatus @default(ACTIVE)
+  timezone      String       @default("Asia/Colombo")
+  defaultLocale String       @default("en") @map("default_locale")
+  currency      String       @default("LKR")
+  settings      Json         @default("{}")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  roles                 Role[]
+  users                 User[]
+  sessions              Session[]
+  customers             Customer[]
+  conversations         Conversation[]
+  messages              Message[]
+  conversationSummaries ConversationSummary[]
+  products              Product[]
+  productVariants       ProductVariant[]
+  productMedia          ProductMedia[]
+  inventory             Inventory[]
+  inventoryMovements    InventoryMovement[]
+  stockReservations     StockReservation[]
+  orders                Order[]
+  orderItems            OrderItem[]
+  orderStatusHistory    OrderStatusHistory[]
+  shipments             Shipment[]
+  trackingEvents        TrackingEvent[]
+  returns               Return[]
+  exchanges             Exchange[]
+  payments              Payment[]
+  refunds               Refund[]
+  handoverRequests      HandoverRequest[]
+  ownerNotes            OwnerNote[]
+  whatsappAccounts      WhatsappAccount[]
+  aiProviders           AiProvider[]
+  aiModuleAssignments   AiModuleAssignment[]
+  trainingVersions      TrainingVersion[]
+  aiTrainingRules       AiTrainingRule[]
+  trainingExamples      TrainingExample[]
+  knowledgeDocuments    KnowledgeDocument[]
+  automationRules       AutomationRule[]
+  scheduledJobs         ScheduledJob[]
+  notificationLogs      NotificationLog[]
+  webhookEvents         WebhookEvent[]
+  aiUsageLogs           AiUsageLog[]
+  auditLogs             AuditLog[]
+
+  @@map("tenants")
+}
+
+/// System roles have tenant_id NULL and are visible to every tenant.
+model Role {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  key         String
+  name        String
+  description String?
+  isSystem    Boolean  @default(true) @map("is_system")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant?          @relation(fields: [tenantId], references: [id])
+  users       User[]
+  permissions RolePermission[]
+
+  @@unique([tenantId, key])
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  key         String  @unique
+  description String?
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+/// tenant_id is NULL only for platform operators (SUPER_ADMIN).
+model User {
+  id                 String     @id @default(uuid(7)) @db.Uuid
+  tenantId           String?    @map("tenant_id") @db.Uuid
+  roleId             String     @map("role_id") @db.Uuid
+  email              String     @unique
+  name               String
+  phone              String?
+  passwordHash       String     @map("password_hash")
+  status             UserStatus @default(ACTIVE)
+  locale             String     @default("en")
+  mfaEnabled         Boolean    @default(false) @map("mfa_enabled")
+  /// AES-256-GCM encrypted TOTP secret (see CryptoService).
+  mfaSecretEnc       String?    @map("mfa_secret_enc")
+  /// Secret generated during setup, promoted to mfaSecretEnc once the first code verifies.
+  mfaPendingSecretEnc String?   @map("mfa_pending_secret_enc")
+  /// SHA-256 hashes of unused recovery codes.
+  mfaRecoveryHashes  String[]   @default([]) @map("mfa_recovery_hashes")
+  /// TOTP time-step of the last accepted code: a code can never be used twice (RFC 6238 §5.2).
+  mfaLastUsedStep    Int?       @map("mfa_last_used_step")
+  failedLoginCount   Int        @default(0) @map("failed_login_count")
+  lockedUntil        DateTime?  @map("locked_until") @db.Timestamptz(3)
+  lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  passwordChangedAt  DateTime   @default(now()) @map("password_changed_at") @db.Timestamptz(3)
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant? @relation(fields: [tenantId], references: [id])
+  role     Role    @relation(fields: [roleId], references: [id])
+  sessions Session[]
+
+  assignedConversations Conversation[]  @relation("ConversationAssignee")
+  sentMessages          Message[]
+  ownerNotes            OwnerNote[]
+  stockMovements        InventoryMovement[]
+  auditLogs             AuditLog[]
+  acceptedHandovers     HandoverRequest[]
+
+  @@index([tenantId])
+  @@index([roleId])
+  @@map("users")
+}
+
+/// Server-side session. Only the SHA-256 hash of the cookie token is stored.
+model Session {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tenantId     String?   @map("tenant_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  /// False while the password has been accepted but the second factor is still outstanding.
+  mfaVerified  Boolean   @default(false) @map("mfa_verified")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt   DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  ip           String?
+  userAgent    String?   @map("user_agent")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/* ──────────────────────────── WhatsApp connections ──────────────────────────── */
+
+/// One connected WhatsApp Business phone number (official WhatsApp Cloud API). A business can connect several.
+model WhatsappAccount {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  /// Label chosen by the owner, unique within the business, e.g. "Main shop".
+  name               String
+  /// Meta's "Phone number ID" (digits; not the phone number). Globally unique: one number belongs to one business.
+  phoneNumberId      String    @unique @map("phone_number_id")
+  /// WhatsApp Business Account ID. Needed later for message templates.
+  wabaId             String?   @map("waba_id")
+  /// Graph API version used for calls, e.g. v26.0 (the version shown in Meta's current examples).
+  apiVersion         String    @default("v26.0") @map("api_version")
+  /// Cached from the last successful connection test.
+  displayPhoneNumber String?   @map("display_phone_number")
+  verifiedName       String?   @map("verified_name")
+  qualityRating      String?   @map("quality_rating")
+  isEnabled          Boolean   @default(true) @map("is_enabled")
+  /// At most one per business (partial unique index in the security migration).
+  isDefault          Boolean   @default(false) @map("is_default")
+  /// AES-256-GCM encrypted JSON {accessToken, appSecret, verifyToken}. Never sent to the browser, never logged.
+  credentialsEnc     String?   @map("credentials_enc")
+  lastTestedAt       DateTime? @map("last_tested_at") @db.Timestamptz(3)
+  lastTestOk         Boolean?  @map("last_test_ok")
+  lastTestMessage    String?   @map("last_test_message")
+  lastWebhookAt      DateTime? @map("last_webhook_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  conversations Conversation[]
+
+  @@unique([tenantId, name])
+  @@map("whatsapp_accounts")
+}
+
+/* ─────────────────────────── customers & conversations ─────────────────────────── */
+
+model Customer {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  /// E.164, e.g. +94771234567
+  phone              String
+  altPhone           String?   @map("alt_phone")
+  name               String?
+  email              String?
+  address            String?
+  city               String?
+  district           String?
+  notes              String?
+  tags               String[]  @default([])
+  /// e.g. "facebook_ad:<ad id>" when WhatsApp provides referral information.
+  firstContactSource String?   @map("first_contact_source")
+  /// Set by the erasure workflow; personal fields are blanked, the row is kept for order integrity.
+  anonymizedAt       DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant             @relation(fields: [tenantId], references: [id])
+  conversations Conversation[]
+  orders        Order[]
+  notifications NotificationLog[]
+
+  @@unique([tenantId, phone])
+  @@index([tenantId, name])
+  @@map("customers")
+}
+
+model Conversation {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  tenantId       String             @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  customerId     String             @map("customer_id") @db.Uuid
+  channel        Channel
+  /// The WhatsApp number this conversation runs on. Null for simulated conversations without an account.
+  /// One conversation per (customer, channel, account): partial unique indexes in the security migration.
+  whatsappAccountId String?         @map("whatsapp_account_id") @db.Uuid
+  mode           ConversationMode   @default(AI_ACTIVE)
+  status         ConversationStatus @default(OPEN)
+  assignedUserId String?            @map("assigned_user_id") @db.Uuid
+  unreadCount    Int                @default(0) @map("unread_count")
+  lastMessageAt  DateTime?          @map("last_message_at") @db.Timestamptz(3)
+  /// Start of WhatsApp's 24-hour customer-service window.
+  lastInboundAt  DateTime?          @map("last_inbound_at") @db.Timestamptz(3)
+  adReferral     Json?              @map("ad_referral")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant                @relation(fields: [tenantId], references: [id])
+  customer        Customer              @relation(fields: [customerId], references: [id])
+  whatsappAccount WhatsappAccount?      @relation(fields: [whatsappAccountId], references: [id], onDelete: Restrict)
+  assignedUser    User?                 @relation("ConversationAssignee", fields: [assignedUserId], references: [id])
+  messages        Message[]
+  summaries       ConversationSummary[]
+  handovers       HandoverRequest[]
+  notes           OwnerNote[]
+  orders          Order[]
+  aiUsage         AiUsageLog[]
+
+  @@index([tenantId, customerId])
+  @@index([whatsappAccountId])
+  @@index([tenantId, lastMessageAt(sort: Desc)])
+  @@index([tenantId, mode])
+  @@map("conversations")
+}
+
+model Message {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  tenantId       String           @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  conversationId String           @map("conversation_id") @db.Uuid
+  direction      MessageDirection
+  sender         MessageSender
+  senderUserId   String?          @map("sender_user_id") @db.Uuid
+  type           MessageType      @default(TEXT)
+  body           String?
+  mediaKey       String?          @map("media_key")
+  mediaMime      String?          @map("media_mime")
+  status         MessageStatus    @default(RECEIVED)
+  /// Provider message id (WhatsApp wamid). Unique per tenant, which is what makes webhook redelivery idempotent.
+  externalId     String?          @map("external_id")
+  /// Client-supplied key making a retried outbound request idempotent.
+  clientMessageId String?         @map("client_message_id")
+  metadata       Json?
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderUser   User?        @relation(fields: [senderUserId], references: [id])
+
+  @@unique([tenantId, externalId])
+  @@unique([tenantId, clientMessageId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model ConversationSummary {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  summary        String
+  upToMessageId  String?  @map("up_to_message_id") @db.Uuid
+  tokenCount     Int?     @map("token_count")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("conversation_summaries")
+}
+
+/* ───────────────────────────── catalogue & inventory ───────────────────────────── */
+
+model Product {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  name            String
+  description     String?
+  category        String?
+  brand           String?
+  tags            String[]      @default([])
+  status          ProductStatus @default(DRAFT)
+  /// Facts the AI may state about quality, material, care… Nothing outside this object is ever claimed.
+  verifiedDetails Json          @default("{}") @map("verified_details")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id])
+  variants ProductVariant[]
+  media    ProductMedia[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, name])
+  @@map("products")
+}
+
+model ProductVariant {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  productId          String    @map("product_id") @db.Uuid
+  sku                String
+  barcode            String?
+  colour             String?
+  size               String?
+  costPrice          Decimal   @map("cost_price") @db.Decimal(12, 2)
+  sellingPrice       Decimal   @map("selling_price") @db.Decimal(12, 2)
+  /// Approved, time-boxed discount. Only applies while now() is inside the window.
+  discountedPrice    Decimal?  @map("discounted_price") @db.Decimal(12, 2)
+  discountStartsAt   DateTime? @map("discount_starts_at") @db.Timestamptz(3)
+  discountEndsAt     DateTime? @map("discount_ends_at") @db.Timestamptz(3)
+  discountApprovedBy String?   @map("discount_approved_by") @db.Uuid
+  isActive           Boolean   @default(true) @map("is_active")
+  lowStockThreshold  Int       @default(5) @map("low_stock_threshold")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id])
+  product      Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventory    Inventory?
+  media        ProductMedia[]
+  movements    InventoryMovement[]
+  reservations StockReservation[]
+  orderItems   OrderItem[]
+  exchanges    Exchange[]
+
+  @@unique([tenantId, sku])
+  @@unique([tenantId, barcode])
+  @@index([productId])
+  @@map("product_variants")
+}
+
+model ProductMedia {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  productId  String    @map("product_id") @db.Uuid
+  variantId  String?   @map("variant_id") @db.Uuid
+  type       MediaType
+  storageKey String    @map("storage_key")
+  mimeType   String    @map("mime_type")
+  sizeBytes  Int       @map("size_bytes")
+  width      Int?
+  height     Int?
+  sortOrder  Int       @default(0) @map("sort_order")
+  altText    String?   @map("alt_text")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, storageKey])
+  @@index([productId, sortOrder])
+  @@map("product_media")
+}
+
+/// One row per variant. available = on_hand − reserved. CHECK constraints (see security migration)
+/// guarantee on_hand ≥ 0, reserved ≥ 0 and reserved ≤ on_hand, so overselling is impossible even on a code bug.
+model Inventory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  variantId String   @map("variant_id") @db.Uuid
+  onHand    Int      @default(0) @map("on_hand")
+  reserved  Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([variantId])
+  @@index([tenantId])
+  @@map("inventory")
+}
+
+/// Append-only ledger of every stock change.
+model InventoryMovement {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  variantId      String       @map("variant_id") @db.Uuid
+  type           MovementType
+  quantityChange Int          @map("quantity_change")
+  reservedChange Int          @default(0) @map("reserved_change")
+  onHandAfter    Int          @map("on_hand_after")
+  reservedAfter  Int          @map("reserved_after")
+  reason         String?
+  orderId        String?      @map("order_id") @db.Uuid
+  createdById    String?      @map("created_by_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id])
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+  createdBy User?          @relation(fields: [createdById], references: [id])
+
+  @@index([variantId, createdAt(sort: Desc)])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("inventory_movements")
+}
+
+model StockReservation {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  tenantId    String            @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  variantId   String            @map("variant_id") @db.Uuid
+  orderId     String?           @map("order_id") @db.Uuid
+  quantity    Int
+  status      ReservationStatus @default(ACTIVE)
+  expiresAt   DateTime?         @map("expires_at") @db.Timestamptz(3)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  releasedAt  DateTime?         @map("released_at") @db.Timestamptz(3)
+  consumedAt  DateTime?         @map("consumed_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+  order   Order?         @relation(fields: [orderId], references: [id])
+
+  @@index([variantId, status])
+  @@index([orderId])
+  @@map("stock_reservations")
+}
+
+/* ─────────────────────────────────── orders ─────────────────────────────────── */
+
+model Order {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  tenantId         String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderNumber      String         @map("order_number")
+  customerId       String         @map("customer_id") @db.Uuid
+  conversationId   String?        @map("conversation_id") @db.Uuid
+  status           OrderStatus    @default(DRAFT)
+  /// Makes order creation idempotent: the same key can never create a second order.
+  idempotencyKey   String?        @map("idempotency_key")
+  deliveryMethod   DeliveryMethod @default(COURIER) @map("delivery_method")
+  paymentMethod    PaymentMethod  @default(COD) @map("payment_method")
+  subtotal         Decimal        @default(0) @db.Decimal(12, 2)
+  discountTotal    Decimal        @default(0) @map("discount_total") @db.Decimal(12, 2)
+  deliveryCharge   Decimal        @default(0) @map("delivery_charge") @db.Decimal(12, 2)
+  total            Decimal        @default(0) @db.Decimal(12, 2)
+  currency         String         @default("LKR")
+  shippingName     String?        @map("shipping_name")
+  shippingPhone    String?        @map("shipping_phone")
+  shippingAltPhone String?        @map("shipping_alt_phone")
+  shippingAddress  String?        @map("shipping_address")
+  shippingCity     String?        @map("shipping_city")
+  shippingDistrict String?        @map("shipping_district")
+  notes            String?
+  packingNotes     String?        @map("packing_notes")
+  confirmedAt      DateTime?      @map("confirmed_at") @db.Timestamptz(3)
+  packedById       String?        @map("packed_by_id") @db.Uuid
+  packedAt         DateTime?      @map("packed_at") @db.Timestamptz(3)
+  dispatchedById   String?        @map("dispatched_by_id") @db.Uuid
+  dispatchedAt     DateTime?      @map("dispatched_at") @db.Timestamptz(3)
+  completedAt      DateTime?      @map("completed_at") @db.Timestamptz(3)
+  cancelledAt      DateTime?      @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason     String?        @map("cancel_reason")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant               @relation(fields: [tenantId], references: [id])
+  customer      Customer             @relation(fields: [customerId], references: [id])
+  conversation  Conversation?        @relation(fields: [conversationId], references: [id])
+  items         OrderItem[]
+  history       OrderStatusHistory[]
+  shipments     Shipment[]
+  returns       Return[]
+  exchanges     Exchange[]
+  payments      Payment[]
+  refunds       Refund[]
+  reservations  StockReservation[]
+  handovers     HandoverRequest[]
+  notifications NotificationLog[]
+
+  @@unique([tenantId, orderNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, status])
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([customerId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId     String   @map("order_id") @db.Uuid
+  variantId   String   @map("variant_id") @db.Uuid
+  /// Snapshots, so later catalogue edits never rewrite history or profit reports.
+  productName String   @map("product_name")
+  sku         String
+  colour      String?
+  size        String?
+  quantity    Int
+  unitPrice   Decimal  @map("unit_price") @db.Decimal(12, 2)
+  unitCost    Decimal  @map("unit_cost") @db.Decimal(12, 2)
+  discount    Decimal  @default(0) @db.Decimal(12, 2)
+  lineTotal   Decimal  @map("line_total") @db.Decimal(12, 2)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id])
+  order     Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+  returns   Return[]
+
+  @@index([orderId])
+  @@index([variantId])
+  @@map("order_items")
+}
+
+/// Append-only audit trail of every order status change.
+model OrderStatusHistory {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  tenantId    String       @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId     String       @map("order_id") @db.Uuid
+  fromStatus  OrderStatus? @map("from_status")
+  toStatus    OrderStatus  @map("to_status")
+  source      ChangeSource @default(HUMAN)
+  changedById String?      @map("changed_by_id") @db.Uuid
+  note        String?
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+/* ─────────────────────────── fulfilment, returns, money ─────────────────────────── */
+
+model Shipment {
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  tenantId            String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId             String         @map("order_id") @db.Uuid
+  courier             String
+  trackingNumber      String?        @map("tracking_number")
+  trackingUrl         String?        @map("tracking_url")
+  status              ShipmentStatus @default(PENDING)
+  dispatchedAt        DateTime?      @map("dispatched_at") @db.Timestamptz(3)
+  estimatedDeliveryAt DateTime?      @map("estimated_delivery_at") @db.Timestamptz(3)
+  deliveredAt         DateTime?      @map("delivered_at") @db.Timestamptz(3)
+  createdById         String?        @map("created_by_id") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  events  TrackingEvent[]
+
+  @@index([orderId])
+  @@index([tenantId, trackingNumber])
+  @@map("shipments")
+}
+
+model TrackingEvent {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  tenantId   String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  shipmentId String         @map("shipment_id") @db.Uuid
+  status     ShipmentStatus
+  description String?
+  location   String?
+  source     String         @default("MANUAL")
+  /// Courier-side event id, used to ignore repeated webhook deliveries.
+  externalId String?        @map("external_id")
+  rawPayload Json?          @map("raw_payload")
+  occurredAt DateTime       @map("occurred_at") @db.Timestamptz(3)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, externalId])
+  @@index([shipmentId, occurredAt])
+  @@map("tracking_events")
+}
+
+model Return {
+  id               String       @id @default(uuid(7)) @db.Uuid
+  tenantId         String       @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId          String       @map("order_id") @db.Uuid
+  orderItemId      String?      @map("order_item_id") @db.Uuid
+  status           ReturnStatus @default(REQUESTED)
+  reason           String
+  reasonCategory   String?      @map("reason_category")
+  evidenceKeys     String[]     @default([]) @map("evidence_keys")
+  approvedById     String?      @map("approved_by_id") @db.Uuid
+  receivedAt       DateTime?    @map("received_at") @db.Timestamptz(3)
+  inspectedById    String?      @map("inspected_by_id") @db.Uuid
+  inspectionNotes  String?      @map("inspection_notes")
+  /// Only true after physical inspection: returned stock never becomes sellable before that.
+  restockable      Boolean?
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id])
+  order     Order       @relation(fields: [orderId], references: [id])
+  orderItem OrderItem?  @relation(fields: [orderItemId], references: [id])
+  exchanges Exchange[]
+  refunds   Refund[]
+
+  @@index([orderId])
+  @@index([tenantId, status])
+  @@map("returns")
+}
+
+model Exchange {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  tenantId     String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId      String         @map("order_id") @db.Uuid
+  returnId     String?        @map("return_id") @db.Uuid
+  newVariantId String?        @map("new_variant_id") @db.Uuid
+  replacementOrderId String?  @map("replacement_order_id") @db.Uuid
+  status       ExchangeStatus @default(REQUESTED)
+  reason       String
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id])
+  order      Order           @relation(fields: [orderId], references: [id])
+  return     Return?         @relation(fields: [returnId], references: [id])
+  newVariant ProductVariant? @relation(fields: [newVariantId], references: [id])
+
+  @@index([orderId])
+  @@map("exchanges")
+}
+
+/// COD settlement is tracked here, deliberately separate from delivery completion.
+model Payment {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  tenantId         String        @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId          String        @map("order_id") @db.Uuid
+  method           PaymentMethod
+  status           PaymentStatus @default(PENDING)
+  amount           Decimal       @db.Decimal(12, 2)
+  currency         String        @default("LKR")
+  courierReference String?       @map("courier_reference")
+  settlementBatch  String?       @map("settlement_batch")
+  collectedAt      DateTime?     @map("collected_at") @db.Timestamptz(3)
+  settledAt        DateTime?     @map("settled_at") @db.Timestamptz(3)
+  notes            String?
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  order   Order    @relation(fields: [orderId], references: [id])
+  refunds Refund[]
+
+  @@index([orderId])
+  @@index([tenantId, status])
+  @@map("payments")
+}
+
+model Refund {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  tenantId      String       @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  orderId       String       @map("order_id") @db.Uuid
+  paymentId     String?      @map("payment_id") @db.Uuid
+  returnId      String?      @map("return_id") @db.Uuid
+  amount        Decimal      @db.Decimal(12, 2)
+  status        RefundStatus @default(PENDING)
+  reason        String
+  requestedById String?      @map("requested_by_id") @db.Uuid
+  /// Refunds are financial actions: they need an authorised approver who is not the requester.
+  approvedById  String?      @map("approved_by_id") @db.Uuid
+  approvedAt    DateTime?    @map("approved_at") @db.Timestamptz(3)
+  paidAt        DateTime?    @map("paid_at") @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  order   Order    @relation(fields: [orderId], references: [id])
+  payment Payment? @relation(fields: [paymentId], references: [id])
+  return  Return?  @relation(fields: [returnId], references: [id])
+
+  @@index([orderId])
+  @@index([tenantId, status])
+  @@map("refunds")
+}
+
+/* ─────────────────────────────── human handover ─────────────────────────────── */
+
+model HandoverRequest {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  conversationId String         @map("conversation_id") @db.Uuid
+  orderId        String?        @map("order_id") @db.Uuid
+  status         HandoverStatus @default(PENDING)
+  reason         String
+  summary        String?
+  requestedBy    ChangeSource   @default(AI) @map("requested_by")
+  acceptedById   String?        @map("accepted_by_id") @db.Uuid
+  acceptedAt     DateTime?      @map("accepted_at") @db.Timestamptz(3)
+  resolvedAt     DateTime?      @map("resolved_at") @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  order        Order?       @relation(fields: [orderId], references: [id])
+  acceptedBy   User?        @relation(fields: [acceptedById], references: [id])
+
+  @@index([tenantId, status])
+  @@index([conversationId])
+  @@map("handover_requests")
+}
+
+model OwnerNote {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  authorId       String   @map("author_id") @db.Uuid
+  kind           NoteKind @default(NOTE)
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  author       User         @relation(fields: [authorId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@map("owner_notes")
+}
+
+/* ───────────────────────── AI configuration & training ───────────────────────── */
+
+/// One row per AI connection (a provider type + one API key). A tenant can hold any number of connections,
+/// including several of the same type, and assign them to modules through ai_module_assignments.
+model AiProvider {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  tenantId          String        @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  provider          AiProviderKey
+  /// Label chosen by the owner, e.g. "OpenAI – sales" or "Meta Muse".
+  name              String
+  /// Only used by CUSTOM connections; every other type uses the base URL fixed in its adapter.
+  baseUrl           String?       @map("base_url")
+  defaultModel      String?       @map("default_model")
+  isEnabled         Boolean       @default(true) @map("is_enabled")
+  /// Non-secret settings: token prices used for cost estimates, temperature, max output tokens.
+  config            Json          @default("{}")
+  /// AES-256-GCM encrypted API key. Never sent to the browser, never logged.
+  credentialsEnc    String?       @map("credentials_enc")
+  monthlySpendLimit Decimal?      @map("monthly_spend_limit") @db.Decimal(12, 2)
+  lastTestedAt      DateTime?     @map("last_tested_at") @db.Timestamptz(3)
+  lastTestOk        Boolean?      @map("last_test_ok")
+  lastTestMessage   String?       @map("last_test_message")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant              Tenant               @relation(fields: [tenantId], references: [id])
+  assignments         AiModuleAssignment[] @relation("AssignmentPrimary")
+  fallbackAssignments AiModuleAssignment[] @relation("AssignmentFallback")
+  usage               AiUsageLog[]
+
+  @@unique([tenantId, name])
+  @@map("ai_providers")
+}
+
+/// Which connection (and model) each AI module uses. One row per module per tenant.
+model AiModuleAssignment {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  tenantId           String   @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  module             AiModule
+  providerId         String   @map("provider_id") @db.Uuid
+  /// Overrides the connection's default model for this module.
+  model              String?
+  /// Used when the primary connection fails or is over its spend limit.
+  fallbackProviderId String?  @map("fallback_provider_id") @db.Uuid
+  fallbackModel      String?  @map("fallback_model")
+  updatedById        String?  @map("updated_by_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant           Tenant      @relation(fields: [tenantId], references: [id])
+  provider         AiProvider  @relation("AssignmentPrimary", fields: [providerId], references: [id], onDelete: Restrict)
+  fallbackProvider AiProvider? @relation("AssignmentFallback", fields: [fallbackProviderId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, module])
+  @@index([providerId])
+  @@map("ai_module_assignments")
+}
+
+model TrainingVersion {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  tenantId      String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  version       Int
+  status        TrainingStatus @default(DRAFT)
+  title         String?
+  notes         String?
+  createdById   String?        @map("created_by_id") @db.Uuid
+  publishedById String?        @map("published_by_id") @db.Uuid
+  publishedAt   DateTime?      @map("published_at") @db.Timestamptz(3)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id])
+  rules    AiTrainingRule[]
+  examples TrainingExample[]
+
+  @@unique([tenantId, version])
+  @@map("training_versions")
+}
+
+model AiTrainingRule {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  tenantId          String           @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  trainingVersionId String           @map("training_version_id") @db.Uuid
+  kind              TrainingRuleKind
+  title             String
+  content           String
+  status            TrainingStatus   @default(DRAFT)
+  sourceMessageId   String?          @map("source_message_id") @db.Uuid
+  createdById       String?          @map("created_by_id") @db.Uuid
+  approvedById      String?          @map("approved_by_id") @db.Uuid
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id])
+  trainingVersion TrainingVersion @relation(fields: [trainingVersionId], references: [id], onDelete: Cascade)
+
+  @@index([trainingVersionId])
+  @@map("ai_training_rules")
+}
+
+model TrainingExample {
+  id                   String         @id @default(uuid(7)) @db.Uuid
+  tenantId             String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  trainingVersionId    String?        @map("training_version_id") @db.Uuid
+  customerMessage      String         @map("customer_message")
+  idealReply           String         @map("ideal_reply")
+  notes                String?
+  sourceConversationId String?        @map("source_conversation_id") @db.Uuid
+  /// True once personal data has been stripped from the example.
+  piiRedacted          Boolean        @default(false) @map("pii_redacted")
+  status               TrainingStatus @default(DRAFT)
+  createdById          String?        @map("created_by_id") @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id])
+  trainingVersion TrainingVersion? @relation(fields: [trainingVersionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@map("training_examples")
+}
+
+model KnowledgeDocument {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  tenantId    String         @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  title       String
+  body        String
+  category    String?
+  language    String         @default("en")
+  status      TrainingStatus @default(DRAFT)
+  version     Int            @default(1)
+  updatedById String?        @map("updated_by_id") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status])
+  @@map("knowledge_documents")
+}
+
+/* ──────────────────────────── automation & operations ──────────────────────────── */
+
+model AutomationRule {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  name       String
+  trigger    String
+  conditions Json     @default("{}")
+  actions    Json     @default("[]")
+  isEnabled  Boolean  @default(false) @map("is_enabled")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, trigger])
+  @@map("automation_rules")
+}
+
+model ScheduledJob {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  type           String
+  runAt          DateTime  @map("run_at") @db.Timestamptz(3)
+  timezone       String    @default("Asia/Colombo")
+  payload        Json      @default("{}")
+  status         JobStatus @default(PENDING)
+  attempts       Int       @default(0)
+  lastError      String?   @map("last_error")
+  /// Prevents the same logical job (e.g. delivery-day notice for order X) being scheduled twice.
+  idempotencyKey String    @map("idempotency_key")
+  executedAt     DateTime? @map("executed_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([status, runAt])
+  @@map("scheduled_jobs")
+}
+
+model NotificationLog {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  tenantId     String        @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  customerId   String?       @map("customer_id") @db.Uuid
+  orderId      String?       @map("order_id") @db.Uuid
+  channel      Channel       @default(WHATSAPP)
+  kind         String
+  templateName String?       @map("template_name")
+  status       MessageStatus @default(QUEUED)
+  externalId   String?       @map("external_id")
+  error        String?
+  sentAt       DateTime?     @map("sent_at") @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+  order    Order?    @relation(fields: [orderId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([orderId])
+  @@map("notification_logs")
+}
+
+/// Raw inbound webhook deliveries. tenant_id is NULL until the receiving phone number is resolved to a tenant.
+model WebhookEvent {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  tenantId       String?       @map("tenant_id") @db.Uuid
+  provider       String
+  /// The WhatsApp account the delivery was addressed to (taken from the URL, not from the payload).
+  accountId      String?       @map("account_id") @db.Uuid
+  eventType      String?       @map("event_type")
+  /// Idempotency key for the whole delivery: sha256 of the raw request body.
+  externalId     String?       @map("external_id")
+  signatureValid Boolean       @map("signature_valid")
+  payload        Json
+  status         WebhookStatus @default(RECEIVED)
+  attempts       Int           @default(0)
+  error          String?
+  receivedAt     DateTime      @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt    DateTime?     @map("processed_at") @db.Timestamptz(3)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+
+  @@unique([provider, externalId])
+  @@index([status, receivedAt])
+  @@map("webhook_events")
+}
+
+/// Append-only.
+model AiUsageLog {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  tenantId         String        @default(dbgenerated("app_current_tenant()")) @map("tenant_id") @db.Uuid
+  conversationId   String?       @map("conversation_id") @db.Uuid
+  providerId       String?       @map("provider_id") @db.Uuid
+  provider         AiProviderKey
+  model            String
+  module           AiModule
+  promptTokens     Int           @default(0) @map("prompt_tokens")
+  completionTokens Int           @default(0) @map("completion_tokens")
+  costEstimate     Decimal       @default(0) @map("cost_estimate") @db.Decimal(12, 6)
+  latencyMs        Int           @map("latency_ms")
+  success          Boolean       @default(true)
+  error            String?
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  connection   AiProvider?   @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([providerId])
+  @@map("ai_usage_logs")
+}
+
+/// Append-only. tenant_id is NULL for platform-level events (e.g. a failed login for an unknown address).
+model AuditLog {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String?   @map("tenant_id") @db.Uuid
+  actorType   ActorType @default(USER) @map("actor_type")
+  actorUserId String?   @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String?   @map("entity_type")
+  entityId    String?   @map("entity_id")
+  metadata    Json?
+  ip          String?
+  userAgent   String?   @map("user_agent")
+  requestId   String?   @map("request_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+  actor  User?   @relation(fields: [actorUserId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+  @@map("audit_logs")
+}
